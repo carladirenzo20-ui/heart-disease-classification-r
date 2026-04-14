@@ -1,0 +1,600 @@
+---
+title:    "TDS10 Final Project"
+author:   
+- "\\normalsize\\textbf{Student 1} (leader):  Moriondo Tommaso, 316331, tommaso.moriondo@studenti.luiss.it"
+- "\\normalsize\\textbf{Student 2}: Raimondo Eleonora, 321521, e.raimondo@studenti.luiss.it"
+- "\\normalsize\\textbf{Student 3}:  Direnzo Carla, 323411, carla.direnzo@studenti.luiss.it"
+
+date:     "Last compiled on:   `r format(Sys.time(), '%d %B, %Y')`"
+output:   pdf_document
+fontsize: 12pt
+header-includes:
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{lmodern}
+  \usepackage{lipsum}
+  \usepackage{fancyhdr}
+  \pagestyle{fancy}
+  \renewcommand{\headrulewidth}{0pt}
+  \fancyhf{}
+  \fancyfoot[C]{\twopagenumbers}
+  \fancypagestyle{plain}{
+    \renewcommand{\headrulewidth}{0pt}
+    \fancyhf{}
+    \fancyfoot[C]{\twopagenumbers}
+  }
+  \usepackage[user]{zref}
+  \newcounter{pageaux}
+  \def\currentauxref{PAGEAUX1}
+  \newcommand{\twopagenumbers}{
+    \stepcounter{pageaux}
+    \thepageaux\, of\, \ref{\currentauxref}
+  }
+  \makeatletter
+  \newcommand{\resetpageaux}{
+    \clearpage
+    \edef\@currentlabel{\thepageaux}\label{\currentauxref}
+    \xdef\currentauxref{PAGEAUX\thepage}
+    \setcounter{pageaux}{0}}
+  \AtEndDvi{\edef\@currentlabel{\thepageaux}\label{\currentauxref}}
+  \makeatletter
+---
+
+```{=html}
+<!--
+#########################################################
+###         DO NOT CHANGE the following code          ###
+#########################################################
+-->
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+\thispagestyle{empty}
+\newpage
+\setcounter{page}{1}
+```{=html}
+<!--
+#########################################################
+###      Start writing your report from line 65       ###
+#########################################################
+-->
+```
+
+
+# Question 1
+
+A multinomial logistic regression models the conditional probability of class \(k\) as:
+
+\[
+\Pr(Y = k \mid \mathbf{x}) =
+\frac{\exp(\beta_{k0} + \boldsymbol{\beta}_k^{\top} \mathbf{x})}
+{1 + \sum_{j=2}^{K} \exp(\beta_{j0} + \boldsymbol{\beta}_j^{\top} \mathbf{x})},
+\qquad k = 2,\dots,K.
+\]
+
+where
+
+\[
+Y \in \{1,2,...,K\}
+\]  
+represents a categorical outcome with \(K \ge 3\) classes, and 
+\[
+\mathbf{x} = (x_1, x_2, ..., x_p)
+\]  
+is the vector made up of the predictors.
+
+Selecting class \(1\) as the baseline class, its probability is:
+
+\[
+\Pr(Y = 1 \mid \mathbf{x}) =
+\frac{1}{1 + \sum_{j=2}^{K} \exp(\beta_{j0} + \boldsymbol{\beta}_j^{\top} \mathbf{x})}.
+\]
+
+... and the multinomial model estimates:
+- \(K - 1\) sets of regression coefficients,  
+- one linear predictor for every non-baseline class.
+
+The formula for a simple logistic model will be as follows:
+
+\[
+\log\left( \frac{\Pr(Y=1 \mid \mathbf{x})}{\Pr(Y=0 \mid \mathbf{x})} \right)
+= \beta_0 + \boldsymbol{\beta}^{\top}\mathbf{x}.
+\]
+
+A simple logistic regression uses only one logit and therefore estimates a single set of coefficients for two classes, whereas the multinomial model must estimate \(K - 1\) separate logit equations relative to a baseline class. This increases the number of parameters from \(p + 1\) in the binary case to \((K - 1)(p + 1)\) in the multinomial setting, making the model more complex and more susceptible to overfitting. 
+
+In terms of interpretation, the binary model expresses the log-odds of class 1 versus class 0, while the multinomial model expresses the log-odds of each class \(k\) relative to the baseline class.
+
+As we can see from the formula, multinomial logistic regression is an extension of the the binary model as it estimates multiple logit functions simultaneously. 
+
+---
+
+```{r, message=FALSE}
+# LOAD any other package you need...
+library(forecast)
+library(ggplot2)
+library(nnet)
+library(caret)
+library(MASS)
+```
+
+# Question 2
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+# initial pre-processing 
+heart <- read.csv("heart.csv", stringsAsFactors = FALSE)
+
+categorical_vars <- c("place", "cp", "restecg", "slope", "thal", "hdc", "ca")
+heart[categorical_vars] <- lapply(heart[categorical_vars], factor)
+
+heart$sex <- ifelse(
+  heart$sex %in% c("Male", "male", "M", "1", 1, TRUE),
+  1,
+  0
+)
+heart$fbs   <- ifelse(heart$fbs == TRUE, 1, 0)
+heart$exang <- ifelse(heart$exang == TRUE, 1, 0)
+```
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+n_units <- nrow(heart)
+n_vars  <- ncol(heart)
+
+n_units
+n_vars
+
+```
+
+# Question 3
+
+After inspecting the dataset, we identified several data quality issues that needed to be addressed. In particular, some physiological variables contain impossible values (e.g., trestbps or chol equal to zero), which indicates that missing values were likely encoded as zeros in the original file. We therefore first recode these impossible values as NA:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart$trestbps[heart$trestbps == 0] <- NA
+heart$chol[heart$chol == 0] <- NA
+colSums(is.na(heart))
+```
+
+For categorical predictors, missingness can carry meaningful information about the diagnostic process and can be treated as its own category. We therefore impute missing values in ca and thal with a "missing" level:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart$ca <- as.character(heart$ca)
+heart$ca[is.na(heart$ca)] <- "missing"
+
+heart$thal <- as.character(heart$thal)
+heart$thal[is.na(heart$thal)] <- "missing"
+```
+
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart$ca   <- factor(heart$ca)
+heart$thal <- factor(heart$thal)
+```
+
+For binary tests such as fbs (fasting blood sugar), we impute missing values using the reference category (0):
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart$fbs[is.na(heart$fbs)] <- 0
+```
+
+Continuous physiological variables should not be converted to categorical “missing” levels, as this destroys the numerical scale and prevents proper modeling. Instead, we use median imputation, which is robust to skewed distributions and common in medical datasets.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+median_chol <- median(heart$chol, na.rm = TRUE)
+heart$chol[is.na(heart$chol)] <- median_chol
+```
+
+For variables with a large proportion of missing values, it is useful to add a missingness indicator to preserve potentially informative absence patterns. We do this for thalch and trestbps, followed by median imputation:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+heart$thalch_missing <- ifelse(is.na(heart$thalch), 1, 0)
+median_thalch <- median(heart$thalch, na.rm = TRUE)
+heart$thalch[is.na(heart$thalch)] <- median_thalch
+
+heart$trestbps_missing <- ifelse(is.na(heart$trestbps), 1, 0)
+median_trestbps <- median(heart$trestbps, na.rm = TRUE)
+heart$trestbps[is.na(heart$trestbps)] <- median_trestbps
+```
+
+For the variable *slope*, we observe the following count:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+table(heart$slope, useNA = "ifany")
+```
+
+Thus, we see that a significantly higher number of people had the *slope* set as 'flat' and we can replace the NAs with the mode
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart$slope[is.na(heart$slope)] <- "flat"
+```
+
+
+Since oldpeak is a continuous variable, we use median imputation:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+median_oldpeak <- median(heart$oldpeak, na.rm = TRUE)
+heart$oldpeak[is.na(heart$oldpeak)] <- median_oldpeak
+```
+
+After completing all imputations, a few missing values remain, removing them does not lead to meaningful data loss or distort the dataset. At this stage, dropping the remaining incomplete rows is the simplest and most straightforward approach.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+colSums(is.na(heart))
+```
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+heart <- na.omit(heart)
+any(is.na(heart))
+```
+
+We have no NAs
+
+Finally, because the continuous predictors differ substantially in scale, standardization is necessary to ensure that no variable disproportionately influences the parameter estimation that we will perform during the multinomial logistic regression. 
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+continuous_vars <- c("age", "trestbps", "chol", "thalch", "oldpeak")
+heart[continuous_vars] <- scale(heart[continuous_vars])
+```
+
+# Question 4 
+
+To visually inspect the relationship between the outcome variable *hdc* and potential predictors, we use boxplots (or violin plots) for continuous variables such as *trestbps*, *chol*, and *thalch*, since these allow a clear comparison of their distributions across the disease categories (0–4). 
+
+For categorical predictors such as *cp*, *sex*, or *thal*, we use proportional (or stacked) bar plots to examine how the frequency of each category varies with *hdc*.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+# trestbps vs hdc
+ggplot(heart, aes(x = hdc, y = trestbps, fill = hdc)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of trestbps by hdc",
+       x = "hdc",
+       y = "trestbps") +
+  theme_minimal()
+
+# chol vs hdc
+ggplot(heart, aes(x = hdc, y = chol, fill = hdc)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of cholesterol by hdc",
+       x = "hdc",
+       y = "cholesterol") +
+  theme_minimal()
+
+# thalch vs hdc
+ggplot(heart, aes(x = hdc, y = thalch, fill = hdc)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of thalch by hdc",
+       x = "hdc",
+       y = "thalch (max heart rate)") +
+  theme_minimal()
+
+# oldpeak vs hdc
+ggplot(heart, aes(x = hdc, y = oldpeak, fill = hdc)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of oldpeak by hdc",
+       x = "hdc",
+       y = "oldpeak (ST depression)") +
+  theme_minimal()
+
+# age vs hdc
+ggplot(heart, aes(x = hdc, y = age, fill = hdc)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of age by hdc",
+       x = "hdc",
+       y = "age") +
+  theme_minimal()
+```
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+#cp vs hdc
+ggplot(heart, aes(x = hdc, fill = cp)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of cp by hdc",
+       x = "hdc",
+       y = "Proportion") +
+  theme_minimal()
+
+#sex vs hdc
+ggplot(heart, aes(x = hdc, fill = factor(sex, labels = c("Female", "Male")))) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of sex by hdc",
+       x = "hdc",
+       y = "Proportion",
+       fill = "sex") +
+  theme_minimal()
+
+#thal vs hdc
+ggplot(heart, aes(x = hdc, fill = thal)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of thal by hdc",
+       x = "hdc",
+       y = "Proportion") +
+  theme_minimal()
+
+#slope vs hdc
+ggplot(heart, aes(x = hdc, fill = slope)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of slope by hdc",
+       x = "hdc",
+       y = "Proportion") +
+  theme_minimal()
+
+#restecg vs hdc
+ggplot(heart, aes(x = hdc, fill = restecg)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of restecg by hdc",
+       x = "hdc",
+       y = "Proportion") +
+  theme_minimal()
+
+#ca vs hdc
+ggplot(heart, aes(x = hdc, fill = ca)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportional Bar Plot of ca by hdc",
+       x = "hdc",
+       y = "Proportion") +
+  theme_minimal()
+```
+Based on the boxplots and proportional bar plots, several variables show clear separation across the heart-disease categories (*hdc*), indicating meaningful predictive value:
+
+- **Chest Pain Type (cp)**  
+  Displays the strongest categorical separation.  
+  *Asymptomatic* chest pain dominates higher disease classes (hdc 2–4).  
+  *Typical* and *atypical angina* are far more common in low or no disease (hdc 0–1).  
+  Clear, monotonic shift, **high predictive power**.
+  
+- **Maximum Heart Rate (thalch)**  
+  Lower values appear as disease severity increases.  
+  Distinct downward trend from hdc 0, 4.  
+  **Strong predictor**, consistent with expectations.
+  
+- **Cholesterol (chol)** 
+  Very poor separation; distributions nearly identical across hdc.
+  
+- **ST Depression (oldpeak)**  
+  Median and spread increase consistently with higher hdc.  
+  Strong gradient from hdc 0, 4.  
+  **High predictive value for disease severity**.
+  
+- **Thal Defect (thal)**  
+  “Reversible defect” sharply increases in higher hdc categories.  
+
+- **Number of Colored Vessels (ca)**  
+  Values > 0 appear almost exclusively in hdc greater than 2.  
+  Despite imputations, it still shows **strong predictive signal**.
+
+
+# Question 5 
+To assess whether males and females differ in their age distribution, we compare the two groups using both box-plot and a non-parametric statistical test.
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+ggplot(heart, aes(x = factor(sex, labels = c("Female", "Male")),
+                  y = age,
+                  fill = factor(sex))) +
+  geom_boxplot() +
+  labs(title = "Age Distribution by Sex",
+       x = "Sex",
+       y = "Age") +
+  theme_minimal()
+
+```
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+wilcox.test(age ~ sex, data = heart)
+
+```
+The Wilcoxon rank-sum test comparing age between males and females yields a p-value of 0.1822, which is far above the conventional 0.05 significance threshold. Therefore, we fail to reject the null hypothesis of equal age distributions. Combined with the substantial overlap visible in the boxplot, this indicates that there is **no statistically significant difference in age distribution between males and females** in this sample.
+
+
+# Question 6
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+set.seed(123)
+train_index <- createDataPartition(heart$hdc, p = 0.7, list = FALSE) # we do this because our data is imbalanced
+
+heart_train <- heart[train_index, ]
+heart_test  <- heart[-train_index, ]
+
+multinom_model <- multinom(hdc ~ ., data = heart_train) # full model
+```
+
+The confusion matrix is as follows:
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+
+predicted_prob <- predict(multinom_model, newdata=heart_test,  type = "probs")
+predicted_class <- predict(multinom_model, newdata=heart_test)
+
+conf_matrix <- table(
+  True      = heart_test$hdc,
+  Predicted = predicted_class
+)
+
+conf_matrix
+
+```
+The multinomial model shows highly uneven predictive performance across the five disease categories. It detects Class 0 (no heart disease) very effectively, correctly identifying about 85% of healthy patients, with most errors occurring as misclassification into mild disease, which is  plausible given overlapping symptoms. Classification of mild disease (Class 1) is moderately successful at 56%, with misclassifications primarily into Class 0 or Class 3. Performance deteriorates noticeably for the intermediate categories: only 23% of moderate disease cases (Class 2) and 32% of severe cases (Class 3) are correctly predicted, as the model frequently confuses these classes with neighboring severity levels, reflecting substantial overlap in their indicators. The most severe category, Class 4 (critical disease), is not detected at all—recall is 0%—as all observations in this class are predicted as Class 1 or Class 3. 
+
+The model separates “no disease” vs. “some disease” effectively. The model struggles to differentiate between the various disease severities.
+
+# Question 7 
+
+
+To evaluate the performance of the multinomial logistic regression model, we use **recall**, defined for each class as:
+
+\[
+\text{Recall}_k = \frac{\text{True Positives for\ class\ } k}{\text{True Positives for\ class\ } k + \text{False Negatives for\ class\ } k}
+\]
+
+Recall is the appropriate evaluation metric in this setting because it directly measures how well the model identifies patients who truly belong to each heart-disease severity class. In medical applications, **false negatives are particularly harmful**, as they correspond to patients with existing disease being incorrectly classified into a less severe category, or as having no disease at all. By maximizing recall, we reduce the probability of missing serious cases, making it a more suitable metric than accuracy. 
+
+We can argue that misclassifying patients into any lower-severity category can be harmful. For example, predicting class 4 (critical) as 1, 2, or 3 may delay urgent treatment but for the sake of simplicity we focus on recall for each class independently.
+
+In addition to recall, we also compute the **overall misclassification error**, defined as:
+
+\[
+\text{Overall Error} = \frac{\#\{\text{misclassified observations}\}}{n}
+\]
+
+This measure captures the model’s **global** predictive performance across all classes, treating every type of misclassification equally. Unlike recall—which focuses on false negatives within each class and reflects importance—overall misclassification error provides a **single aggregate measure** of total predictive performance.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+recall <- diag(conf_matrix) / rowSums(conf_matrix)
+
+mean_recall <- mean(recall, na.rm = TRUE)
+
+accuracy <- sum(diag(conf_matrix)) / sum(conf_matrix)
+
+overall_error <- 1 - accuracy
+
+list(
+  Recall_per_class = recall,
+  Mean_recall = mean_recall,
+  Accuracy = accuracy,
+  Overall_error = overall_error
+)
+```
+The model’s performance shows a clear imbalance across classes. Recall is high for class 0 (0.85) and moderate for class 1 (0.56), but drops sharply for classes 2–4, with class 4 not being detected at all (0.00). The mean recall of 0.39 reflects this uneven detection ability and indicates that the model struggles to correctly identify several disease-severity categories. Although overall accuracy is 0.61, many clinically relevant cases are being missed—highlighting why recall is a more informative metric in this medical context.
+
+From this point onward, we evaluate model performance primarily using **recall**, as previously justified. Recall is the most appropriate metric in this medical classification setting because it directly penalizes false negatives, which correspond to missed or under-diagnosed disease cases and therefore carry the highest risk.
+
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+my_birthday <-20102005 #Carla's birthday
+
+set.seed(my_birthday)
+
+cv_methods <- c(
+"1. Vanilla validation set",
+"2. LOO-CV",
+"3. K-fold CV (with K = 5)",
+"4. K-fold CV (with K = 10)"
+)
+
+selected_method <- sample(cv_methods, 1)
+selected_method
+
+```
+
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+n <- nrow(heart)
+
+recalls <- c()
+
+for (i in 1:n) {
+  train_data <- heart[-i, ]
+  test_data  <- heart[i, , drop = FALSE]
+  
+  model_loo <- multinom(hdc ~ ., data = train_data, trace = FALSE)
+  pred_loo  <- predict(model_loo, newdata = test_data)
+  
+  # confusion matrix for 1 observation
+  cm <- table(True = test_data$hdc, Predicted = pred_loo)
+  
+  # recall for this single observation:
+  # correct is 1 for that class, wrong is 0
+  # but to keep consistency with macro recall:
+  recall_k <- diag(cm) / rowSums(cm)
+  
+  recalls <- c(recalls, mean(recall_k, na.rm = TRUE))
+}
+
+test_error <- 1 - mean(recalls)
+
+test_error
+
+
+```
+This model was evaluated using Leave-One-Out Cross-Validation, where the model is trained on all but one observation and tested on the single left-out sample, repeated for every data point in the dataset. For each iteration, the model predicts the class of the held-out observation, and performance is recorded as a binary recall value (1 if correctly classified, 0 otherwise). Averaging these values yields the LOO-CV accuracy, which in this case is approximately 0.61, corresponding to a test error of about 0.39. This high value might be due to class overlap and non-linearity, as we are measuring severity with 5 classes: 0,1,2,3,4.
+
+# Question 8
+
+We first check for multicollinearity.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+numeric_vars <- heart[, sapply(heart, is.numeric)]
+cor_matrix <- cor(numeric_vars, use = "pairwise.complete.obs")
+cor_matrix
+```
+There is no significant evidence of multicollinearity.
+
+ To reduce the model to the most informative predictors, we use stepwise selection. This choice is justified because the full multinomial model includes a large number of variables relative to the sample size, increasing the risk of overfitting and making coefficient estimates unstable, especially for the rarer disease classes.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', results='hide'}
+
+null_model <- multinom(hdc ~ 1, data = heart, trace = FALSE)
+
+full_model <- multinom(hdc ~ ., data = heart, trace = FALSE)
+
+stepwise_model <- stepAIC(
+  null_model,
+  scope = list(lower = null_model, upper = full_model),
+  direction = "both"
+)
+
+
+
+```
+On this mode, we get the following recall:
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+predicted_class <- predict(stepwise_model, newdata = heart, type = "class")
+
+conf_matrix <- table(True = heart$hdc, Predicted = predicted_class)
+
+recall <- diag(conf_matrix) / rowSums(conf_matrix)
+recall
+mean(recall)
+```
+
+The stepwise model improves the in-sample recall by a little but most importantly, it achieves a non-zero recall for class 4 (the most severe disease category), which the full model completely failed to detect. Identifying any class-4 cases can be valuable.
+
+# Question 9
+
+- `hdc01 = 0` if the original `hdc = 0` (no disease)
+- `hdc01 = 1` if `hdc` belongs to {1, 2, 3, 4} (any level of disease)
+
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+hdc_num <- as.numeric(as.character(heart$hdc)) # convert factor "hdc" to numeric values 0,1,2,3,4
+heart$hdc01 <- ifelse(hdc_num == 0, 0, 1)
+
+heart_2 <- heart
+heart_2$hdc <- NULL           # remove original hdc
+```
+  
+We run a logistic regression and determine the significant predictors by evaluating their p-values.
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center', echo=FALSE}
+logit_model <- glm(hdc01 ~ ., data = heart_2, family = binomial)
+
+pvals <- summary(logit_model)$coefficients[, 4]
+# Significant predictors at alpha = 0.05
+significant_predictors <- names(pvals[pvals < 0.05])
+significant_predictors
+
+```
+
+The above predictors are significant in this. They significantly affect the probability of having any heart disease (hdc01 = 1).
+
+# Question 10
+
+```{r, out.width="10cm", out.height="4cm", fig.align = 'center'}
+
+pred_prob <- predict(logit_model, type = "response")
+pred_class <- ifelse(pred_prob >= 0.5, 1, 0)
+conf_matrix <- table(True = heart_2$hdc01, Predicted = pred_class)
+conf_matrix
+
+recall <- conf_matrix["1", "1"] / (conf_matrix["1", "1"] + conf_matrix["1", "0"])
+recall
+
+```
+The binary logistic model is far better at detecting disease presence than the multinomial models were at detecting disease severity. This was expected, as collapsing the original five-level outcome into a simple “disease vs. no disease” indicator substantially reduces classification complexity. The model does not have to struggle between detecting severities like our multinomial models.
+
+\bigskip \bigskip
+
+\begin{center}
+\Huge \bf [END of the REPORT]
+\end{center}
+<!-- \resetpageaux -->
+<!-- \renewcommand{\thepageaux}{R-\arabic{pageaux}} -->
